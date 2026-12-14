@@ -184,6 +184,17 @@ namespace gironWin
         return s.display !== 'none' && s.visibility !== 'hidden';
     }
 
+    // 0) 現行UI: 送信ボタン (aria-label=プロンプトを送信 / send-button-container 内)
+    const directSelectors = [
+        'button[aria-label=""プロンプトを送信""]',
+        '[data-test-id=""send-button-container""] button',
+        '.send-button button'
+    ];
+    for (const sel of directSelectors) {
+        const found = Array.from(document.querySelectorAll(sel)).filter(isEnabled);
+        if (found.length > 0) { found[0].click(); return 'direct:' + sel; }
+    }
+
     // 1) mat-icon 'send'
     for (const icon of document.querySelectorAll('mat-icon,.mat-icon')) {
         if ((icon.textContent||'').trim().toLowerCase()==='send') {
