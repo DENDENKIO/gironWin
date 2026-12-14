@@ -343,10 +343,11 @@ namespace gironWin
         if (text) return JSON.stringify(text);
     }
 
+    // ★ 複数ターンの回答が並ぶため、最後の .prose 1つだけを最新の回答として取得する
     const proseNodes = Array.from(document.querySelectorAll('.prose')).filter(isVisible);
     if (proseNodes.length > 0) {
-        const texts = proseNodes.map(n => extractFullText(n)).filter(Boolean);
-        if (texts.length > 0) return JSON.stringify(norm(texts.join('\n\n')));
+        const text = extractFullText(proseNodes[proseNodes.length - 1]);
+        if (text) return JSON.stringify(text);
     }
 
     const lmNodes = Array.from(document.querySelectorAll('[data-renderer=""lm""]')).filter(isVisible);
@@ -395,7 +396,7 @@ namespace gironWin
         }
 
         // ★ 変更箇所: 空 → CSS注入 + MutationObserver
-        // katex-html を非表示、katex-mathml (<math>) を表示する CSS を <style> タグで注入
+        // katex-html を非表示、katex-mathml (<math>) を表示する CSS を <style> タグで注入して
         // MutationObserver で動的レンダリング後も style が消えたら再注入する
         public override async Task InjectObserverAsync(WebView2 webView)
         {
