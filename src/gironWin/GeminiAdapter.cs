@@ -51,8 +51,9 @@ namespace gironWin
 
             string escapedText = JsonSerializer.Serialize(text);
 
-            // ★ async を使わない同期スクリプトに変更（TaskCanceledException 防止）
-            // DataTransfer paste → execCommand → textContent の順で試みる
+            // ★ async を使わない同期スクリプト（TaskCanceledException 防止）
+            // 入力は execCommand('insertText') の1経路に統一する。
+            // 疑似 paste を送出すると、エディタが非同期に反映して二重挿入になる。
             string script = $@"
 (() => {{
     const text = {escapedText};
@@ -91,7 +92,7 @@ namespace gironWin
         }} catch(e) {{ return 'textarea-error:' + e.message; }}
     }}
 
-    // contenteditable — DataTransfer paste
+    // contenteditable — まず内容を消去
     try {{
         document.execCommand('selectAll', false, null);
         document.execCommand('delete', false, null);
@@ -99,19 +100,7 @@ namespace gironWin
 
     if (!text) return 'clear-ok';
 
-    try {{
-        const dt = new DataTransfer();
-        dt.setData('text/plain', text);
-        const ok = el.dispatchEvent(new ClipboardEvent('paste', {{
-            bubbles: true, cancelable: true, clipboardData: dt
-        }}));
-        const cur = (el.innerText || el.textContent || '').trim();
-        if (cur.length >= Math.min(text.length, 5)) {{
-            return 'paste-ok:' + cur.length;
-        }}
-    }} catch(e) {{}}
-
-    // execCommand('insertText')
+    // execCommand('insertText') — 唯一の挿入経路
     try {{
         el.focus();
         document.execCommand('selectAll', false, null);
@@ -121,8 +110,9 @@ namespace gironWin
         }}
     }} catch(e) {{}}
 
-    // 直接代入（最終手段）
+    // 直接代入（最終手段）: エディタが空のときだけ
     try {{
+        if ((el.innerText || '').trim().length > 0) return 'all-failed';
         el.textContent = text;
         el.dispatchEvent(new InputEvent('input', {{ bubbles: true, inputType: 'insertText', data: text }}));
         return 'textContent-ok';
