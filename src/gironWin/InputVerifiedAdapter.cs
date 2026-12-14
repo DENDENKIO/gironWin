@@ -3,7 +3,6 @@ using System;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -109,16 +108,10 @@ namespace gironWin
             }
         }
 
-        // Preserve spaces, quotes, backslashes and internal newlines for text controls.
-        // contenteditable (for example Quill) renders each paragraph as a blank-line-separated
-        // block in innerText, so runs of newlines are collapsed on both sides before comparing.
+        // See EditorTextNormalizer: contenteditable text is compared after removing
+        // line-leading list/heading markers and collapsing runs of newlines on both sides.
         private static string Normalize(string value, bool textControl)
-        {
-            string result = value.Replace("\r\n", "\n").Replace('\r', '\n');
-            if (textControl) return result;
-            result = Regex.Replace(result, "\n{2,}", "\n");
-            return result.TrimEnd('\n');
-        }
+            => EditorTextNormalizer.Normalize(value, textControl);
 
         private void LogFirstDifference(string expected, string actual)
         {

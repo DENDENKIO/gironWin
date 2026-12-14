@@ -3,7 +3,6 @@ using System;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -133,20 +132,12 @@ namespace gironWin
             return new SendReceiptUncertainException(message, inner);
         }
 
-        // contenteditable (for example Quill) renders each paragraph as a blank-line-separated
-        // block in innerText, so runs of newlines are collapsed on both sides for those editors.
+        // See EditorTextNormalizer: contenteditable text is compared after removing
+        // line-leading list/heading markers and collapsing runs of newlines on both sides.
         private static bool SameInput(string expected, ReceiptProbe probe)
-        {
-            static string Normalize(string value, bool textControl)
-            {
-                string result = value.Replace("\r\n", "\n").Replace('\r', '\n');
-                if (textControl) return result;
-                result = Regex.Replace(result, "\n{2,}", "\n");
-                return result.TrimEnd('\n');
-            }
-            return string.Equals(Normalize(expected, probe.TextControl),
-                Normalize(probe.EditorText, probe.TextControl), StringComparison.Ordinal);
-        }
+            => string.Equals(EditorTextNormalizer.Normalize(expected, probe.TextControl),
+                EditorTextNormalizer.Normalize(probe.EditorText, probe.TextControl),
+                StringComparison.Ordinal);
 
         private static async Task<ReceiptProbe> ReadAsync(WebView2 view, bool bind, string expected)
         {
