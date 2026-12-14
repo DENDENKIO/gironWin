@@ -51,9 +51,8 @@ namespace gironWin
 
             string escapedText = JsonSerializer.Serialize(text);
 
-            // ★ async を使わない同期スクリプト（TaskCanceledException 防止）
-            // 入力は execCommand('insertText') の1経路に統一する。
-            // 疑似 paste を送出すると、エディタが非同期に反映して二重挿入になる。
+            // ★ async を使わない同期スクリプトに変更（TaskCanceledException 防止）
+            // DataTransfer paste → execCommand → textContent の順で試みる
             string script = $@"
 (() => {{
     const text = {escapedText};
@@ -92,7 +91,7 @@ namespace gironWin
         }} catch(e) {{ return 'textarea-error:' + e.message; }}
     }}
 
-    // contenteditable — まず内容を消去
+    // contenteditable — DataTransfer paste
     try {{
         document.execCommand('selectAll', false, null);
         document.execCommand('delete', false, null);
@@ -100,7 +99,19 @@ namespace gironWin
 
     if (!text) return 'clear-ok';
 
-    // execCommand('insertText') — 唯一の挿入経路
+    try {{
+        const dt = new DataTransfer();
+        dt.setData('text/plain', text);
+        const ok = el.dispatchEvent(new ClipboardEvent('paste', {{
+            bubbles: true, cancelable: true, clipboardData: dt
+        }}));
+        const cur = (el.innerText || el.textContent || '').trim();
+        if (cur.length >= Math.min(text.length, 5)) {{
+            return 'paste-ok:' + cur.length;
+        }}
+    }} catch(e) {{}}
+
+    // execCommand('insertText')
     try {{
         el.focus();
         document.execCommand('selectAll', false, null);
@@ -110,9 +121,8 @@ namespace gironWin
         }}
     }} catch(e) {{}}
 
-    // 直接代入（最終手段）: エディタが空のときだけ
+    // 直接代入（最終手段）
     try {{
-        if ((el.innerText || '').trim().length > 0) return 'all-failed';
         el.textContent = text;
         el.dispatchEvent(new InputEvent('input', {{ bubbles: true, inputType: 'insertText', data: text }}));
         return 'textContent-ok';
@@ -172,17 +182,6 @@ namespace gironWin
         if (el.getAttribute('aria-disabled') === 'true') return false;
         const s = window.getComputedStyle(el);
         return s.display !== 'none' && s.visibility !== 'hidden';
-    }
-
-    // 0) 現行UI: 送信ボタン (aria-label=プロンプトを送信 / send-button-container 内)
-    const directSelectors = [
-        'button[aria-label=""プロンプトを送信""]',
-        '[data-test-id=""send-button-container""] button',
-        '.send-button button'
-    ];
-    for (const sel of directSelectors) {
-        const found = Array.from(document.querySelectorAll(sel)).filter(isEnabled);
-        if (found.length > 0) { found[0].click(); return 'direct:' + sel; }
     }
 
     // 1) mat-icon 'send'
