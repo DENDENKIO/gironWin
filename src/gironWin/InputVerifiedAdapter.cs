@@ -3,6 +3,7 @@ using System;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -81,6 +82,7 @@ namespace gironWin
                     else matched.Reset();
                     await Task.Delay(100);
                 }
+                LogFirstDifference(expected, Normalize(last.Text, last.TextControl));
                 AppLogger.Warn(LogCategory.Transfer,
                     $"[InputVerify] {SiteName} match=False expectedLen={text.Length} actualLen={last.Text.Length} editor={last.Identity}; input blocked.");
                 return false;
@@ -107,12 +109,29 @@ namespace gironWin
             }
         }
 
-        // Preserve spaces, quotes, backslashes and internal newlines.
-        // contenteditable may supply terminal layout newlines; text controls do not.
+        // Preserve spaces, quotes, backslashes and internal newlines for text controls.
+        // contenteditable (for example Quill) renders each paragraph as a blank-line-separated
+        // block in innerText, so runs of newlines are collapsed on both sides before comparing.
         private static string Normalize(string value, bool textControl)
         {
             string result = value.Replace("\r\n", "\n").Replace('\r', '\n');
-            return textControl ? result : result.TrimEnd('\n');
+            if (textControl) return result;
+            result = Regex.Replace(result, "\n{2,}", "\n");
+            return result.TrimEnd('\n');
+        }
+
+        private void LogFirstDifference(string expected, string actual)
+        {
+            int i = 0;
+            while (i < expected.Length && i < actual.Length && expected[i] == actual[i]) i++;
+            static string Snip(string s, int index)
+            {
+                int start = Math.Max(0, index - 10);
+                int len = Math.Min(30, s.Length - start);
+                return s.Substring(start, len).Replace("\n", "\\n");
+            }
+            AppLogger.Warn(LogCategory.Transfer,
+                $"[InputVerify] {SiteName} firstDiff={i} normExpectedLen={expected.Length} normActualLen={actual.Length} expected='{Snip(expected, i)}' actual='{Snip(actual, i)}'.");
         }
 
         private static async Task<InputProbe> ProbeAsync(WebView2 view, string script)
