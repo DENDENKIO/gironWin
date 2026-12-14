@@ -138,6 +138,7 @@ namespace gironWin
 (() => {
     const usable = el => {
         if (!el || !el.isConnected || el.disabled || el.readOnly
+            || el.closest('.ql-clipboard')
             || el.getAttribute('aria-disabled') === 'true') return false;
         const style = getComputedStyle(el);
         return style.display !== 'none' && style.visibility !== 'hidden'
