@@ -13,7 +13,8 @@ namespace gironWin
     {
         private readonly IAiSiteAdapter _inner;
         private static readonly ConditionalWeakTable<WebView2, SendSlot> Slots = new();
-        private const int ReceiptTimeoutMs = 15000;
+        private const int ReceiptTimeoutMs = 90000;
+        private const int ClearedStableMs = 3000;
 
         public ReceiptVerifiedAdapter(IAiSiteAdapter inner)
             => _inner = inner ?? throw new ArgumentNullException(nameof(inner));
@@ -95,25 +96,42 @@ namespace gironWin
                     AppLogger.Debug(LogCategory.Transfer,
                         $"[SendReceipt] {SiteName} operationResult={operation}; checking receipt, no automatic resend.");
                     var elapsed = Stopwatch.StartNew();
+                    var cleared = new Stopwatch();
+                    ReceiptProbe? latest = null;
                     while (elapsed.ElapsedMilliseconds < ReceiptTimeoutMs)
                     {
                         await Task.Delay(250);
                         var after = await ReadAsync(view, false, expected);
+                        latest = after;
                         if (after.Token != before.Token)
                             throw Uncertain("受理確認中にページが切り替わりました。");
                         bool userAdded = after.MatchingUsers > before.MatchingUsers;
-                        bool generationStarted = after.EditorFound
-                            && string.IsNullOrWhiteSpace(after.EditorText) && after.Generating;
-                        if (userAdded || generationStarted)
+                        bool editorCleared = after.EditorFound
+                            && string.IsNullOrWhiteSpace(after.EditorText);
+                        bool generationStarted = editorCleared && after.Generating;
+                        if (editorCleared)
                         {
+                            if (!cleared.IsRunning) cleared.Start();
+                        }
+                        else cleared.Reset();
+                        bool clearedStable = cleared.IsRunning
+                            && cleared.ElapsedMilliseconds >= ClearedStableMs;
+                        if (userAdded || generationStarted || clearedStable)
+                        {
+                            string evidence = userAdded ? "new-matching-user-message"
+                                : generationStarted ? "editor-cleared-and-generation-started"
+                                : "editor-cleared-stable";
                             slot.Pending = false;
                             slot.Expected = null;
                             AppLogger.Info(LogCategory.Transfer,
-                                $"[SendReceipt] {SiteName} accepted=True evidence={(userAdded ? "new-matching-user-message" : "editor-cleared-and-generation-started")}.");
+                                $"[SendReceipt] {SiteName} accepted=True evidence={evidence}.");
                             return true;
                         }
                     }
-                    throw Uncertain("15秒以内に送信受理を確認できませんでした。");
+                    if (latest != null)
+                        AppLogger.Warn(LogCategory.Transfer,
+                            $"[SendReceipt] {SiteName} receipt timeout: editorFound={latest.EditorFound} editorLen={latest.EditorText.Length} generating={latest.Generating} matchingUsers={latest.MatchingUsers} beforeMatchingUsers={before.MatchingUsers}.");
+                    throw Uncertain("90秒以内に送信受理を確認できませんでした。");
                 }
                 catch (SendReceiptUncertainException) { throw; }
                 catch (Exception ex)
