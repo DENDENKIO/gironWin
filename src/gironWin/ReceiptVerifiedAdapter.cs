@@ -3,6 +3,7 @@ using System;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -52,7 +53,12 @@ namespace gironWin
                     () => _inner.SetInputAsync(view, text)).Task.Unwrap()) return false;
                 var after = await ReadAsync(view, false, text);
                 if (after.Token != bound.Token || !after.EditorFound
-                    || !SameInput(text, after)) return false;
+                    || !SameInput(text, after))
+                {
+                    AppLogger.Warn(LogCategory.Transfer,
+                        $"[SendReceipt] {SiteName} post-input check failed: tokenSame={after.Token == bound.Token} editorFound={after.EditorFound} sameInput={SameInput(text, after)} expectedLen={text.Length} actualLen={after.EditorText.Length}.");
+                    return false;
+                }
                 slot.Document = after.Token;
                 slot.Expected = string.IsNullOrEmpty(text) ? null : text;
                 return true;
@@ -72,7 +78,11 @@ namespace gironWin
                     ?? throw new InvalidOperationException("照合済みの送信本文がありません。再送は行いません。");
                 var before = await ReadAsync(view, false, expected);
                 if (before.Token != slot.Document || !before.EditorFound || !SameInput(expected, before))
+                {
+                    AppLogger.Warn(LogCategory.Transfer,
+                        $"[SendReceipt] {SiteName} pre-send check failed: tokenSame={before.Token == slot.Document} editorFound={before.EditorFound} sameInput={SameInput(expected, before)} expectedLen={expected.Length} actualLen={before.EditorText.Length}.");
                     throw new InvalidOperationException("送信直前に入力欄または本文が変わりました。送信を中止しました。");
+                }
                 if (before.Generating)
                     throw new InvalidOperationException("送信先が生成中のため、送信を中止しました。");
 
@@ -123,18 +133,19 @@ namespace gironWin
             return new SendReceiptUncertainException(message, inner);
         }
 
+        // contenteditable (for example Quill) renders each paragraph as a blank-line-separated
+        // block in innerText, so runs of newlines are collapsed on both sides for those editors.
         private static bool SameInput(string expected, ReceiptProbe probe)
         {
-            static string Normalize(string value)
-                => value.Replace("\r\n", "\n").Replace('\r', '\n');
-            string left = Normalize(expected);
-            string right = Normalize(probe.EditorText);
-            if (!probe.TextControl)
+            static string Normalize(string value, bool textControl)
             {
-                left = left.TrimEnd('\n');
-                right = right.TrimEnd('\n');
+                string result = value.Replace("\r\n", "\n").Replace('\r', '\n');
+                if (textControl) return result;
+                result = Regex.Replace(result, "\n{2,}", "\n");
+                return result.TrimEnd('\n');
             }
-            return string.Equals(left, right, StringComparison.Ordinal);
+            return string.Equals(Normalize(expected, probe.TextControl),
+                Normalize(probe.EditorText, probe.TextControl), StringComparison.Ordinal);
         }
 
         private static async Task<ReceiptProbe> ReadAsync(WebView2 view, bool bind, string expected)
