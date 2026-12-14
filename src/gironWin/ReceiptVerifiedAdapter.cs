@@ -42,7 +42,12 @@ namespace gironWin
                 if (slot.Pending) throw Uncertain("前回の送信受理が未確認です。");
                 slot.Expected = null;
                 var bound = await ReadAsync(view, true, text);
-                if (!bound.EditorFound) return false;
+                if (!bound.EditorFound)
+                {
+                    AppLogger.Warn(LogCategory.Transfer,
+                        $"[InputBind] {SiteName} editor not uniquely identified; input blocked.");
+                    return false;
+                }
                 if (!await view.Dispatcher.InvokeAsync(
                     () => _inner.SetInputAsync(view, text)).Task.Unwrap()) return false;
                 var after = await ReadAsync(view, false, text);
@@ -199,6 +204,7 @@ namespace gironWin
         for (const selector of selectors) {
             const nodes = Array.from(document.querySelectorAll(selector)).filter(el =>
                 visible(el) && !el.disabled && !el.readOnly
+                && !el.closest('.ql-clipboard')
                 && el.getAttribute('aria-disabled') !== 'true');
             if (nodes.length > 1) break;
             if (nodes.length === 1) { doc.editor = nodes[0]; break; }
