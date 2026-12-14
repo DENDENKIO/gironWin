@@ -19,6 +19,29 @@ namespace gironWin
                  || url.Contains("aistudio.google.com", StringComparison.OrdinalIgnoreCase));
         }
 
+        private const string FindEditorJs = @"
+    function isVisible(el) {
+        if (!el) return false;
+        const s = window.getComputedStyle(el);
+        return s.display !== 'none' && s.visibility !== 'hidden' && el.offsetParent !== null;
+    }
+    const candidates = [
+        ...Array.from(document.querySelectorAll('rich-textarea div.ql-editor[contenteditable=""true""]')),
+        ...Array.from(document.querySelectorAll('rich-textarea div[contenteditable=""true""]:not(.ql-clipboard)')),
+        ...Array.from(document.querySelectorAll('div[contenteditable=""true""][role=""textbox""]:not(.ql-clipboard)')),
+        ...Array.from(document.querySelectorAll('[contenteditable=""true""]:not(.ql-clipboard)')),
+        ...Array.from(document.querySelectorAll('textarea')),
+        ...Array.from(document.querySelectorAll('input[type=""text""]')),
+        ...Array.from(document.querySelectorAll('input:not([type])'))
+    ].filter(isVisible);";
+
+        private static async Task<string> RunStringAsync(WebView2 webView, string script)
+        {
+            string json = await webView.ExecuteScriptAsync(script);
+            try { return JsonSerializer.Deserialize<string>(json) ?? string.Empty; }
+            catch { return json?.Trim('"') ?? string.Empty; }
+        }
+
         public override async Task<bool> SetInputAsync(WebView2 webView, string text)
         {
             if (webView?.CoreWebView2 == null) return false;
@@ -51,35 +74,18 @@ namespace gironWin
 
             string escapedText = JsonSerializer.Serialize(text);
 
-            // ★ async を使わない同期スクリプトに変更（TaskCanceledException 防止）
-            // DataTransfer paste → execCommand → textContent の順で試みる
-            string script = $@"
+            // ★ 手順: (1) 入力欄を空にして疑似 paste を送出 → (2) 待機 → (3) 実際の内容を確認し、
+            //   入っていない場合だけ insertText。paste は非同期に反映されることがあるため、
+            //   同一スクリプト内で paste と insertText を続けて実行すると二重になる。
+            string script1 = $@"
 (() => {{
     const text = {escapedText};
-
-    function isVisible(el) {{
-        if (!el) return false;
-        const s = window.getComputedStyle(el);
-        return s.display !== 'none' && s.visibility !== 'hidden' && el.offsetParent !== null;
-    }}
-
-    // 候補を幅広く収集
-    const candidates = [
-        ...Array.from(document.querySelectorAll('rich-textarea div[contenteditable=""true""]')),
-        ...Array.from(document.querySelectorAll('div[contenteditable=""true""][role=""textbox""]')),
-        ...Array.from(document.querySelectorAll('div[role=""textbox""][contenteditable=""true""]')),
-        ...Array.from(document.querySelectorAll('[contenteditable=""true""]')),
-        ...Array.from(document.querySelectorAll('textarea')),
-        ...Array.from(document.querySelectorAll('input[type=""text""]')),
-        ...Array.from(document.querySelectorAll('input:not([type])'))
-    ].filter(isVisible);
-
+{FindEditorJs}
     if (candidates.length === 0) return 'no-input';
 
     const el = candidates[0];
     el.focus();
 
-    // TEXTAREA / INPUT
     if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {{
         try {{
             const proto = Object.getPrototypeOf(el);
@@ -91,7 +97,6 @@ namespace gironWin
         }} catch(e) {{ return 'textarea-error:' + e.message; }}
     }}
 
-    // contenteditable — DataTransfer paste
     try {{
         document.execCommand('selectAll', false, null);
         document.execCommand('delete', false, null);
@@ -102,27 +107,41 @@ namespace gironWin
     try {{
         const dt = new DataTransfer();
         dt.setData('text/plain', text);
-        const ok = el.dispatchEvent(new ClipboardEvent('paste', {{
+        el.dispatchEvent(new ClipboardEvent('paste', {{
             bubbles: true, cancelable: true, clipboardData: dt
         }}));
-        const cur = (el.innerText || el.textContent || '').trim();
-        if (cur.length >= Math.min(text.length, 5)) {{
-            return 'paste-ok:' + cur.length;
-        }}
-    }} catch(e) {{}}
+        return 'paste-dispatched';
+    }} catch(e) {{ return 'paste-error:' + e.message; }}
+}})();";
 
-    // execCommand('insertText')
+            string result = await RunStringAsync(webView, script1);
+
+            if (result == "paste-dispatched" || result.StartsWith("paste-error"))
+            {
+                await Task.Delay(500);
+
+                string script2 = $@"
+(() => {{
+    const text = {escapedText};
+{FindEditorJs}
+    if (candidates.length === 0) return 'no-input';
+
+    const el = candidates[0];
+    const cur = (el.innerText || el.textContent || '').trim();
+    if (cur.length >= Math.min(text.length, 5)) {{
+        return 'paste-ok:' + cur.length;
+    }}
+
     try {{
         el.focus();
         document.execCommand('selectAll', false, null);
-        const r = document.execCommand('insertText', false, text);
-        if (r) {{
+        if (document.execCommand('insertText', false, text)) {{
             return 'execCmd-ok';
         }}
     }} catch(e) {{}}
 
-    // 直接代入（最終手段）
     try {{
+        if ((el.innerText || '').trim().length > 0) return 'all-failed';
         el.textContent = text;
         el.dispatchEvent(new InputEvent('input', {{ bubbles: true, inputType: 'insertText', data: text }}));
         return 'textContent-ok';
@@ -131,10 +150,8 @@ namespace gironWin
     return 'all-failed';
 }})();";
 
-            string resultJson = await webView.ExecuteScriptAsync(script);
-            string result = string.Empty;
-            try { result = JsonSerializer.Deserialize<string>(resultJson) ?? string.Empty; }
-            catch { result = resultJson?.Trim('"') ?? string.Empty; }
+                result = await RunStringAsync(webView, script2);
+            }
 
             Log($"[GeminiInput] SetInputAsync result='{result}'");
 
@@ -182,6 +199,17 @@ namespace gironWin
         if (el.getAttribute('aria-disabled') === 'true') return false;
         const s = window.getComputedStyle(el);
         return s.display !== 'none' && s.visibility !== 'hidden';
+    }
+
+    // 0) 現行UI: 送信ボタン (aria-label=プロンプトを送信 / send-button-container 内)
+    const directSelectors = [
+        'button[aria-label=""プロンプトを送信""]',
+        '[data-test-id=""send-button-container""] button',
+        '.send-button button'
+    ];
+    for (const sel of directSelectors) {
+        const found = Array.from(document.querySelectorAll(sel)).filter(isEnabled);
+        if (found.length > 0) { found[0].click(); return 'direct:' + sel; }
     }
 
     // 1) mat-icon 'send'
